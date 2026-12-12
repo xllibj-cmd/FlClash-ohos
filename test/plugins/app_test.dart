@@ -165,6 +165,34 @@ void main() {
     expect(info?.description, 'user requested');
   });
 
+  test('reports a HarmonyOS PC, and no other host as one', () async {
+    for (final (isDesktop, expected) in [(true, true), (false, false)]) {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async => {
+            'sdkInt': 20,
+            'isTelevision': false,
+            'isDesktop': isDesktop,
+          });
+
+      final info = await App().getDeviceInfo();
+
+      expect(info.isDesktop, expected);
+    }
+  });
+
+  test('does not take a host that reports no device kind for a PC', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async => {
+          'sdkInt': 36,
+          'isTelevision': true,
+        });
+
+    final info = await App().getDeviceInfo();
+
+    expect(info.isDesktop, false);
+    expect(info.isTelevision, true);
+  });
+
   test('uses no exit info when Android cannot report one', () async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (_) async => null);

@@ -30,6 +30,10 @@ class _AccessViewState extends ConsumerState<AccessView>
 
   bool get _isOhos => widget.isOhos ?? system.isOhos;
 
+  /// The PC build has no app picker: the phone one is a restricted permission,
+  /// so apps there are added by name only.
+  bool get _canPickOhosPackages => _isOhos && !system.isOhosDesktop;
+
   @override
   void initState() {
     super.initState();
@@ -412,13 +416,13 @@ class _AccessViewState extends ConsumerState<AccessView>
         glyph: AppGlyphs.moreCircle,
         label: appLocalizations.action,
         subItems: [
-          if (_isOhos)
+          if (_canPickOhosPackages)
             PopupMenuItem(
               glyph: AppGlyphs.add,
               label: appLocalizations.add,
               onPressed: _handlePickOhosPackages,
             )
-          else
+          else if (!_isOhos)
             PopupMenuItem(
               glyph: AppGlyphs.sparkle,
               label: appLocalizations.intelligentSelected,
@@ -450,12 +454,19 @@ class _AccessViewState extends ConsumerState<AccessView>
       nullStatus: NullStatus(
         label: context.appLocalizations.noData,
         illustration: NullStatusIllustration.apps,
-        action: _isOhos
+        action: _canPickOhosPackages
             ? TonalButton(
                 size: TonalButtonSize.bar,
                 glyph: AppGlyphs.add,
                 label: context.appLocalizations.add,
                 onPressed: _handlePickOhosPackages,
+              )
+            : _isOhos
+            ? TonalButton(
+                size: TonalButtonSize.bar,
+                glyph: AppGlyphs.appsList,
+                label: context.appLocalizations.manageApps,
+                onPressed: _handleManageOhosPackages,
               )
             : null,
       ),
@@ -520,7 +531,7 @@ class _AccessViewState extends ConsumerState<AccessView>
             allValueList: viewPackageNames.toList(),
           )
         : null;
-    final addAction = _isOhos && accessControl.enable
+    final addAction = _canPickOhosPackages && accessControl.enable
         ? IconButtonData(
             glyph: AppGlyphs.add,
             tooltip: context.appLocalizations.add,

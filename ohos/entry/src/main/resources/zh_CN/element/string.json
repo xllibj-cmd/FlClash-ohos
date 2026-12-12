@@ -3,6 +3,38 @@
     {
       "name": "widget_desc",
       "value": "不需要添加至桌面或负一屏。\n进入此页面直接退出即可。"
+    },
+    {
+      "name": "tray_show",
+      "value": "显示主界面"
+    },
+    {
+      "name": "tray_start",
+      "value": "启动"
+    },
+    {
+      "name": "tray_stop",
+      "value": "停止"
+    },
+    {
+      "name": "tray_mode",
+      "value": "模式"
+    },
+    {
+      "name": "tray_rule",
+      "value": "规则"
+    },
+    {
+      "name": "tray_global",
+      "value": "全局"
+    },
+    {
+      "name": "tray_direct",
+      "value": "直连"
+    },
+    {
+      "name": "tray_exit",
+      "value": "退出"
     }
   ]
 }

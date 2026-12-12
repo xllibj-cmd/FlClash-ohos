@@ -15,6 +15,7 @@ import { connection } from '@kit.NetworkKit'
 import { publishEvent } from '../utils/Event'
 import { openFormManager } from '../utils/Form'
 import { globalState } from '../GlobalState'
+import { isDesktopDevice } from '../utils/Device'
 import EntryAbility from '../entryability/EntryAbility'
 
 export default class AppPlugin implements FlutterPlugin, MethodCallHandler {
@@ -204,6 +205,8 @@ export default class AppPlugin implements FlutterPlugin, MethodCallHandler {
         const info = new Map<string, Object>()
         info.set('sdkInt', deviceInfo.sdkApiVersion)
         info.set('isTelevision', deviceInfo.deviceType === 'tv')
+        info.set('deviceType', deviceInfo.deviceType)
+        info.set('isDesktop', isDesktopDevice())
         result.success(info)
         break
       }

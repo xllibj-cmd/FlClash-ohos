@@ -3,6 +3,7 @@ import { FlutterAbility, FlutterEngine, MethodResult } from '@ohos/flutter_ohos'
 import { GeneratedPluginRegistrant } from '../plugins/GeneratedPluginRegistrant'
 import { common, Want, bundleManager } from '@kit.AbilityKit'
 import { antifraudPicker } from '@kit.DeviceSecurityKit'
+import { window } from '@kit.ArkUI'
 import { RPCType } from '../extensionAbility/VpnExtAbility'
 import { VpnOptions } from '../models/State'
 import { Bundle } from '../models/Bundle'
@@ -16,10 +17,13 @@ import { util } from '@kit.ArkTS'
 import ServicePlugin from '../plugins/ServicePlugin'
 import AbilityConstant from '@ohos.app.ability.AbilityConstant'
 import AppPlugin from '../plugins/AppPlugin'
+import DesktopTrayPlugin from '../plugins/DesktopTrayPlugin'
 import WifiSsidPlugin from '../plugins/WifiSsidPlugin'
 import LinkPlugin from '../plugins/LinkPlugin'
 import NavigationPlugin from '../plugins/NavigationPlugin'
 import NotificationManager from '../managers/NotificationManager'
+import DesktopTray, { TrayMenuState } from '../managers/DesktopTray'
+import { isDesktopDevice } from '../utils/Device'
 
 interface Connection {
   id: number
@@ -74,6 +78,8 @@ export default class EntryAbility extends FlutterAbility {
   }
   private crashed: boolean = false
   private linkPlugin: LinkPlugin = new LinkPlugin()
+  private desktopTray: DesktopTray | undefined
+  private desktopTrayPlugin: DesktopTrayPlugin | undefined
 
   configureFlutterEngine(flutterEngine: FlutterEngine): void {
     super.configureFlutterEngine(flutterEngine)
@@ -82,6 +88,8 @@ export default class EntryAbility extends FlutterAbility {
     flutterEngine.getPlugins()?.add(new WifiSsidPlugin())
     flutterEngine.getPlugins()?.add(this.linkPlugin)
     flutterEngine.getPlugins()?.add(new NavigationPlugin())
+    this.desktopTrayPlugin = new DesktopTrayPlugin(this)
+    flutterEngine.getPlugins()?.add(this.desktopTrayPlugin)
     GeneratedPluginRegistrant.registerWith(flutterEngine)
   }
 
@@ -90,6 +98,9 @@ export default class EntryAbility extends FlutterAbility {
     this.linkPlugin.pushLink(want.uri)
     this.notificationManager = new NotificationManager(this.context)
     this.notificationManager?.subscribe()
+    if (isDesktopDevice()) {
+      this.desktopTray = new DesktopTray(this.context)
+    }
 
     hiAppEvent.addWatcher({
       name: 'AppCrashWatcher',
@@ -119,10 +130,41 @@ export default class EntryAbility extends FlutterAbility {
     this.linkPlugin.pushLink(want.uri)
   }
 
+  onWindowStageCreate(windowStage: window.WindowStage): void {
+    super.onWindowStageCreate(windowStage)
+    const tray = this.desktopTray
+    if (!tray) {
+      return
+    }
+    try {
+      const decideClose = (): Promise<boolean> =>
+        this.desktopTrayPlugin?.requestCloseDecision() ?? Promise.resolve(false)
+      tray.attachMainWindow(windowStage.getMainWindowSync(), decideClose)
+      tray.addToStatusBar().then(() => {
+        tray.listen((action: string) => this.desktopTrayPlugin?.pushAction(action))
+      })
+    } catch (err) {
+      console.error(`Init desktop tray failed <= ${err.message ?? err}`)
+    }
+  }
+
   onDestroy(): void {
     super.onDestroy()
     this.disconnect()
     this.notificationManager?.unsubscribe()
+    this.desktopTray?.unlisten()
+  }
+
+  updateTrayMenu(state: TrayMenuState): void {
+    this.desktopTray?.updateMenu(state)
+  }
+
+  showFromTray(): void {
+    this.desktopTray?.show()
+  }
+
+  markTrayExitPending(): void {
+    this.desktopTray?.markPendingExit()
   }
 
   private connect(): Promise<Connection> {
@@ -207,12 +249,23 @@ export default class EntryAbility extends FlutterAbility {
   }
 
   handleMoveTaskToBack(result: MethodResult): Promise<void> {
-    return this.context.moveAbilityToBackground().finally(() => {
+    if (this.desktopTray) {
+      this.desktopTray.minimize()
+      result.success(true)
+      return Promise.resolve()
+    }
+    return this.context.moveAbilityToBackground().catch((err: Error) => {
+      console.log(`Call moveAbilityToBackground failed <= ${err.message ?? err}`)
+    }).finally(() => {
       result.success(true)
     })
   }
 
   handleGetPackages(result: MethodResult): Promise<void> {
+    if (isDesktopDevice()) {
+      result.success('[]')
+      return Promise.resolve()
+    }
     return antifraudPicker.selectFraudApp(this.context).then((antifraudAppResult: antifraudPicker.AntifraudAppResult) => {
       const bundleList: Bundle[] = []
       for (const singleAntifraudAppInfo of antifraudAppResult.appInfo) {

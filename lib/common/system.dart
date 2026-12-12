@@ -19,6 +19,7 @@ typedef ProcessRunner =
 class System {
   static System? _instance;
   bool _isTV = false;
+  bool _isOhosDesktop = false;
 
   @visibleForTesting
   ProcessRunner runProcess = Process.run;
@@ -42,6 +43,9 @@ class System {
 
   bool get isOhos => Platform.operatingSystem == 'ohos';
 
+  /// A HarmonyOS PC, where the app runs as a free window over a system tray.
+  bool get isOhosDesktop => _isOhosDesktop;
+
   bool get isTV => _isTV;
 
   /// The OS major version: the API level on Android, the macOS major
@@ -50,6 +54,7 @@ class System {
     if (isAndroid || isOhos) {
       final info = await app!.getDeviceInfo();
       _isTV = info.isTelevision;
+      _isOhosDesktop = info.isDesktop;
       return info.sdkInt;
     }
     return rust_api.osMajorVersion();

@@ -23,6 +23,7 @@ import 'pages/pages.dart';
 
 Widget buildManagerStack({
   required bool isDesktop,
+  bool isOhosDesktop = false,
   required Future<void> Function(NetworkState state) onConnectivityChanged,
   Stream<ProcessSignal>? terminateSignals,
   required Widget child,
@@ -45,7 +46,11 @@ Widget buildManagerStack({
             child: HotKeyManager(child: ProxyManager(child: state)),
           ),
         )
-      : AndroidManager(child: TileManager(child: state));
+      : AndroidManager(
+          child: TileManager(
+            child: isOhosDesktop ? OhosTrayManager(child: state) : state,
+          ),
+        );
   return AppEnvManager(
     child: LocaleManager(child: ThemeManager(child: platformState)),
   );
@@ -167,6 +172,7 @@ class ApplicationState extends ConsumerState<Application> {
           builder: (context, child) {
             return buildManagerStack(
               isDesktop: system.isDesktop,
+              isOhosDesktop: system.isOhosDesktop,
               onConnectivityChanged: _handleConnectivityChanged,
               terminateSignals: _terminateSignals,
               child: child!,

@@ -209,6 +209,10 @@ class SystemAction extends _$SystemAction {
     windowPort?.forceExit();
   }
 
+  /// The window hides while the process stays, and nothing else may flush the
+  /// settings a later kill would lose.
+  Future<void> persistBeforeHide() => _savePreferencesSafely();
+
   Future<void> handleClose([bool exit = true]) async {
     if (ref.read(appSettingProvider).minimizeOnExit || !exit) {
       if (system.isDesktop) {

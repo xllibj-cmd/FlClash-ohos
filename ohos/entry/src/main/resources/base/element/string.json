@@ -71,6 +71,38 @@
     {
       "name": "widget_display_name",
       "value": ""
+    },
+    {
+      "name": "tray_show",
+      "value": "Show"
+    },
+    {
+      "name": "tray_start",
+      "value": "Start"
+    },
+    {
+      "name": "tray_stop",
+      "value": "Stop"
+    },
+    {
+      "name": "tray_mode",
+      "value": "Mode"
+    },
+    {
+      "name": "tray_rule",
+      "value": "Rule"
+    },
+    {
+      "name": "tray_global",
+      "value": "Global"
+    },
+    {
+      "name": "tray_direct",
+      "value": "Direct"
+    },
+    {
+      "name": "tray_exit",
+      "value": "Exit"
     }
   ]
 }

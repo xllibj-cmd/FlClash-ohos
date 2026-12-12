@@ -17,6 +17,7 @@ Widget? _childOf(Widget widget) {
     ProxyManager(:final child) => child,
     AndroidManager(:final child) => child,
     TileManager(:final child) => child,
+    OhosTrayManager(:final child) => child,
     AppStateManager(:final child) => child,
     CoreManager(:final child) => child,
     ConnectivityManager(:final child) => child,
@@ -46,9 +47,10 @@ Widget? _innermostChildOf(Widget root) {
   return current ?? previous;
 }
 
-Widget _stack({required bool isDesktop}) {
+Widget _stack({required bool isDesktop, bool isOhosDesktop = false}) {
   return buildManagerStack(
     isDesktop: isDesktop,
+    isOhosDesktop: isOhosDesktop,
     onConnectivityChanged: (_) async {},
     child: _leaf,
   );
@@ -78,6 +80,23 @@ void main() {
       ThemeManager,
       AndroidManager,
       TileManager,
+      AppStateManager,
+      CoreManager,
+      ConnectivityManager,
+      VpnManager,
+    ]);
+  });
+
+  test('the HarmonyOS PC stack adds its tray under the mobile managers', () {
+    final chain = _chainFrom(_stack(isDesktop: false, isOhosDesktop: true));
+
+    expect(chain, [
+      AppEnvManager,
+      LocaleManager,
+      ThemeManager,
+      AndroidManager,
+      TileManager,
+      OhosTrayManager,
       AppStateManager,
       CoreManager,
       ConnectivityManager,
