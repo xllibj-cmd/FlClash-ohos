@@ -2,15 +2,15 @@ import { statusBarManager } from '@kit.DeskTopExtensionKit'
 import { common, Want } from '@kit.AbilityKit'
 import { window } from '@kit.ArkUI'
 import { image } from '@kit.ImageKit'
-import { emitter } from '@kit.BasicServicesKit'
+import { BusinessError, emitter } from '@kit.BasicServicesKit'
 
 const MENU_SHOW = 'show'
 const MENU_TOGGLE = 'toggle'
-const MENU_EXIT = 'exit'
 const MENU_MODE = 'mode'
 const MODES: string[] = ['rule', 'global', 'direct']
 const TRAY_ICON_WHITE = 'tray_white.png'
 const TRAY_ICON_BLACK = 'tray_black.png'
+const MAIN_UI_ABILITY_NAME = 'MainUiAbility'
 const CLOSE_DECISION_TIMEOUT_MS = 5000
 
 export interface TrayMenuState {
@@ -50,6 +50,10 @@ export default class DesktopTray {
     this.context = context
   }
 
+  markAdded(): void {
+    this.added = true
+  }
+
   attachMainWindow(mainWindow: window.Window, closeDecision: () => Promise<boolean>): void {
     this.mainWindow = mainWindow
     this.closeDecision = closeDecision
@@ -60,7 +64,8 @@ export default class DesktopTray {
         })
       })
     } catch (err) {
-      console.error(`register windowWillClose failed <= ${err.message ?? err}`)
+      const be = err as BusinessError
+      console.error(`register windowWillClose failed <= ${be.message ?? err}`)
     }
   }
 
@@ -84,30 +89,38 @@ export default class DesktopTray {
   }
 
   show(): void {
-    const mainWindow = this.mainWindow
-    if (!mainWindow) {
-      this.startMainWindow()
-      return
-    }
-    mainWindow.restore().catch((err: Error) => {
-      console.error(`restore window failed <= ${err.message ?? err}`)
-      this.startMainWindow()
+    this.context.showAbility().then(() => {
+      this.mainWindow?.restore().catch(() => {})
+    }).catch((err: BusinessError) => {
+      console.error(`showAbility failed <= code=${err.code} ${err.message}`)
+      const mainWindow = this.mainWindow
+      if (!mainWindow) {
+        this.startMainWindow()
+        return
+      }
+      mainWindow.restore().catch((restoreErr: BusinessError) => {
+        console.error(`restore window failed <= code=${restoreErr.code} ${restoreErr.message}`)
+        this.startMainWindow()
+      })
     })
   }
 
   private startMainWindow(): void {
     const want: Want = {
       bundleName: this.context.applicationInfo.name,
-      abilityName: 'EntryAbility',
+      abilityName: MAIN_UI_ABILITY_NAME,
     }
-    this.context.startAbility(want).catch((err: Error) => {
-      console.error(`startAbility failed <= ${err.message ?? err}`)
+    this.context.startAbility(want).catch((err: BusinessError) => {
+      console.error(`startAbility failed <= code=${err.code} ${err.message}`)
     })
   }
 
   minimize(): void {
-    this.mainWindow?.minimize().catch((err: Error) => {
-      console.error(`minimize failed <= ${err.message ?? err}`)
+    this.context.hideAbility().catch((err: BusinessError) => {
+      console.error(`hideAbility failed <= code=${err.code} ${err.message}`)
+      this.mainWindow?.minimize().catch((minErr: BusinessError) => {
+        console.error(`minimize failed <= code=${minErr.code} ${minErr.message}`)
+      })
     })
   }
 
@@ -125,7 +138,7 @@ export default class DesktopTray {
 
   private notifyAction(menuCode: string): statusBarManager.StatusBarMenuAction {
     return {
-      abilityName: 'EntryAbility',
+      abilityName: MAIN_UI_ABILITY_NAME,
       notifyOnly: true,
       menuCode: menuCode,
     }
@@ -151,10 +164,6 @@ export default class DesktopTray {
         title: this.title(MENU_MODE),
         subMenu: modes,
       },
-      {
-        title: this.title(MENU_EXIT),
-        menuAction: this.notifyAction(MENU_EXIT),
-      },
     ]
     return [items]
   }
@@ -166,16 +175,17 @@ export default class DesktopTray {
       source = image.createImageSource(data.buffer)
       return await source.createPixelMap()
     } catch (err) {
-      console.error(`load tray icon ${name} failed <= ${err.message ?? err}`)
+      const be = err as BusinessError
+      console.error(`load tray icon ${name} failed <= ${be.message ?? err}`)
       return undefined
     } finally {
       source?.release().catch(() => {})
     }
   }
 
-  async addToStatusBar(): Promise<void> {
+  async addToStatusBar(): Promise<boolean> {
     if (this.added) {
-      return
+      return true
     }
     if (canIUse('SystemCapability.PCService.StatusBarManager')) {
       try {
@@ -184,28 +194,31 @@ export default class DesktopTray {
         if (!white || !black) {
           white?.release().catch(() => {})
           black?.release().catch(() => {})
-          return
+          return false
         }
         const item: statusBarManager.StatusBarItem = {
           icons: {
             white: white,
             black: black,
           },
-        quickOperation: {
-          abilityName: '',
-          title: '',
-          height: 1,
-          moduleName: 'entry',
-        },
+          quickOperation: {
+            abilityName: '',
+            title: '',
+            height: 1,
+            moduleName: 'entry',
+          },
           statusBarGroupMenu: this.buildMenu(this.menuState),
         }
         statusBarManager.addToStatusBar(this.context, item)
         this.added = true
         this.appliedMenuKey = JSON.stringify(this.menuState)
+        return true
       } catch (err) {
-        console.error(`addToStatusBar failed <= ${err.message ?? err}`)
+        const be = err as BusinessError
+        console.error(`addToStatusBar failed <= ${be.message ?? err}`)
       }
     }
+    return false
   }
 
   updateMenu(state: TrayMenuState): void {
@@ -223,7 +236,8 @@ export default class DesktopTray {
         statusBarManager.updateStatusBarMenu(this.context, this.buildMenu(state))
       } catch (err) {
         this.appliedMenuKey = ''
-        console.error(`updateStatusBarMenu failed <= ${err.message ?? err}`)
+        const be = err as BusinessError
+        console.error(`updateStatusBarMenu failed <= ${be.message ?? err}`)
       }
     }
   }
@@ -245,7 +259,8 @@ export default class DesktopTray {
         statusBarManager.on('rightMenuClick', this.rightMenuHandler)
         statusBarManager.on('statusBarIconClick', this.iconClickHandler)
       } catch (err) {
-        console.error(`listen statusBar events failed <= ${err.message ?? err}`)
+        const be = err as BusinessError
+        console.error(`listen statusBar events failed <= ${be.message ?? err}`)
       }
     }
   }

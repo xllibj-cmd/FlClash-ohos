@@ -193,6 +193,20 @@ void main() {
     expect(info.isTelevision, true);
   });
 
+  test('terminates the app through the platform channel', () async {
+    MethodCall? receivedCall;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          receivedCall = call;
+          return true;
+        });
+
+    final exited = await App().exitApp();
+
+    expect(receivedCall?.method, 'exitApp');
+    expect(exited, true);
+  });
+
   test('uses no exit info when Android cannot report one', () async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (_) async => null);

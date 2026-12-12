@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 abstract final class DesktopTrayAction {
   static const show = 'show';
   static const toggle = 'toggle';
-  static const exit = 'exit';
+
   static const modePrefix = 'mode_';
 }
 

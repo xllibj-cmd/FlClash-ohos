@@ -259,6 +259,10 @@ class System {
   }
 
   Future<void> exit() async {
+    if (system.isOhosDesktop) {
+      await app?.exitApp();
+      return;
+    }
     if (system.isAndroid || system.isOhos) {
       await SystemNavigator.pop();
     }

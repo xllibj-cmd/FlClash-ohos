@@ -31,10 +31,7 @@
     {
       "name": "tray_direct",
       "value": "直连"
-    },
-    {
-      "name": "tray_exit",
-      "value": "退出"
+
     }
   ]
 }

@@ -84,6 +84,10 @@ class App extends AppIconSource {
     return methodChannel.invokeMethod<bool>('moveTaskToBack');
   }
 
+  Future<bool?> exitApp() async {
+    return methodChannel.invokeMethod<bool>('exitApp');
+  }
+
   Future<List<Package>> getPackages() async {
     final packagesString = await methodChannel.invokeMethod<String>(
       'getPackages',

@@ -29,6 +29,7 @@
         "startWindowIcon": "$media:icon",
         "startWindowBackground": "$color:start_window_background",
         "exported": true,
+        "removeMissionAfterTerminate": true,
         "supportWindowMode": [
           "fullscreen",
           "split",
@@ -67,6 +68,27 @@
               }
             ]
           }
+        ]
+      },
+      {
+        "name": "MainUiAbility",
+        "srcEntry": "./ets/entryability/MainUiAbility.ets",
+        "description": "$string:MainUiAbility_desc",
+        "icon": "$media:layered_image",
+        "label": "$string:MainUiAbility_label",
+        "startWindowIcon": "$media:icon",
+        "startWindowBackground": "$color:start_window_background",
+        "exported": false,
+        "removeMissionAfterTerminate": true,
+        "supportWindowMode": [
+          "fullscreen",
+          "split",
+          "floating"
+        ],
+        "minWindowWidth": 420,
+        "minWindowHeight": 540,
+        "backgroundModes": [
+          "taskKeeping"
         ]
       },
       {
@@ -131,7 +153,8 @@
         "reason": "$string:permission_reason_read_media",
         "usedScene": {
           "abilities": [
-            "EntryAbility"
+            "EntryAbility",
+            "MainUiAbility"
           ],
           "when": "inuse"
         }
@@ -141,7 +164,8 @@
         "reason": "$string:permission_reason_write_media",
         "usedScene": {
           "abilities": [
-            "EntryAbility"
+            "EntryAbility",
+            "MainUiAbility"
           ],
           "when": "inuse"
         }
@@ -151,7 +175,8 @@
         "reason": "$string:permission_reason_camera",
         "usedScene": {
           "abilities": [
-            "EntryAbility"
+            "EntryAbility",
+            "MainUiAbility"
           ],
           "when": "inuse"
         }
@@ -161,7 +186,8 @@
         "reason": "$string:permission_reason_read_pasteboard",
         "usedScene": {
           "abilities": [
-            "EntryAbility"
+            "EntryAbility",
+            "MainUiAbility"
           ],
           "when": "inuse"
         }
@@ -171,7 +197,8 @@
         "reason": "$string:permission_reason_detect_gesture_reason",
         "usedScene": {
           "abilities": [
-            "EntryAbility"
+            "EntryAbility",
+            "MainUiAbility"
           ],
           "when": "inuse"
         }

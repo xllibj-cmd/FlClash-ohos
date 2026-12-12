@@ -62,8 +62,7 @@ class _OhosTrayManagerState extends ConsumerState<OhosTrayManager> {
       }
     } else if (action == DesktopTrayAction.toggle) {
       ref.read(commonActionProvider.notifier).toggleRunning();
-    } else if (action == DesktopTrayAction.exit) {
-      unawaited(ref.read(systemActionProvider.notifier).handleExit());
+
     } else if (action.startsWith(DesktopTrayAction.modePrefix)) {
       final name = action.substring(DesktopTrayAction.modePrefix.length);
       for (final mode in Mode.values) {

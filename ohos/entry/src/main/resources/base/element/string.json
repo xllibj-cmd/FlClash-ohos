@@ -13,6 +13,14 @@
       "value": "$string:app_name"
     },
     {
+      "name": "MainUiAbility_desc",
+      "value": "description"
+    },
+    {
+      "name": "MainUiAbility_label",
+      "value": "$string:app_name"
+    },
+    {
       "name": "TempAbility_desc",
       "value": "description"
     },
@@ -99,10 +107,7 @@
     {
       "name": "tray_direct",
       "value": "Direct"
-    },
-    {
-      "name": "tray_exit",
-      "value": "Exit"
+
     }
   ]
 }

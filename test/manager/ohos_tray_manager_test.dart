@@ -177,13 +177,12 @@ void main() {
     tray.onAction!(DesktopTrayAction.toggle);
     tray.onAction!('mode_direct');
     tray.onAction!('mode_unknown');
-    tray.onAction!(DesktopTrayAction.exit);
     await tester.pump();
 
     expect(tray.showCount, 1);
     expect(commonAction.toggles, 1);
     expect(setupAction.modes, [Mode.direct]);
-    expect(systemAction.exits, [true]);
+    expect(systemAction.exits, isEmpty);
   });
 
   testWidgets('closing hides the window, or leaves first when set to', (

@@ -1,7 +1,8 @@
 
 import { FlutterAbility, FlutterEngine, MethodResult } from '@ohos/flutter_ohos'
 import { GeneratedPluginRegistrant } from '../plugins/GeneratedPluginRegistrant'
-import { common, Want, bundleManager } from '@kit.AbilityKit'
+import { common, contextConstant, StartOptions, Want, bundleManager } from '@kit.AbilityKit'
+import { BusinessError } from '@kit.BasicServicesKit'
 import { antifraudPicker } from '@kit.DeviceSecurityKit'
 import { window } from '@kit.ArkUI'
 import { RPCType } from '../extensionAbility/VpnExtAbility'
@@ -24,6 +25,13 @@ import NavigationPlugin from '../plugins/NavigationPlugin'
 import NotificationManager from '../managers/NotificationManager'
 import DesktopTray, { TrayMenuState } from '../managers/DesktopTray'
 import { isDesktopDevice } from '../utils/Device'
+
+const MAIN_UI_ABILITY_NAME = 'MainUiAbility'
+const MAIN_UI_RUNNING_KEY = 'main_ui_running'
+const TRAY_ADDED_KEY = 'tray_added'
+const EVENT_MAIN_UI_READY = 'flclash.main_ui_ready'
+const EVENT_SHOW_MAIN_UI = 'flclash.show_main_ui'
+const LAUNCHER_FALLBACK_TIMEOUT_MS = 3000
 
 interface Connection {
   id: number
@@ -80,6 +88,17 @@ export default class EntryAbility extends FlutterAbility {
   private linkPlugin: LinkPlugin = new LinkPlugin()
   private desktopTray: DesktopTray | undefined
   private desktopTrayPlugin: DesktopTrayPlugin | undefined
+  private readyHandler: (() => void) | undefined
+  private showHandler: ((uri?: string) => void) | undefined
+  private launcherTimer: number = -1
+  private launcherTerminated: boolean = false
+  private launcherBootstrapping: boolean = false
+  private pendingLauncherUri: string | undefined
+  private notifiedReady: boolean = false
+
+  protected isDesktopLauncher(): boolean {
+    return isDesktopDevice()
+  }
 
   configureFlutterEngine(flutterEngine: FlutterEngine): void {
     super.configureFlutterEngine(flutterEngine)
@@ -94,12 +113,27 @@ export default class EntryAbility extends FlutterAbility {
   }
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
+    if (this.isDesktopLauncher()) {
+      this.handleLauncherWant(want)
+      return
+    }
     super.onCreate(want, launchParam)
     this.linkPlugin.pushLink(want.uri)
     this.notificationManager = new NotificationManager(this.context)
     this.notificationManager?.subscribe()
     if (isDesktopDevice()) {
+      AppStorage.setOrCreate(MAIN_UI_RUNNING_KEY, true)
       this.desktopTray = new DesktopTray(this.context)
+      if (AppStorage.get<boolean>(TRAY_ADDED_KEY) === true) {
+        this.desktopTray.markAdded()
+      }
+      this.showHandler = (uri?: string) => {
+        if (uri) {
+          this.linkPlugin.pushLink(uri)
+        }
+        this.showFromTray()
+      }
+      this.context.getApplicationContext().eventHub.on(EVENT_SHOW_MAIN_UI, this.showHandler)
     }
 
     hiAppEvent.addWatcher({
@@ -126,11 +160,23 @@ export default class EntryAbility extends FlutterAbility {
   }
 
   onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
+    if (this.isDesktopLauncher()) {
+      this.handleLauncherWant(want)
+      return
+    }
     super.onNewWant(want, launchParam)
     this.linkPlugin.pushLink(want.uri)
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
+    if (this.isDesktopLauncher()) {
+      windowStage.loadContent('pages/Launcher', (err: BusinessError) => {
+        if (err && err.code) {
+          console.error(`Load launcher page failed <= code=${err.code} ${err.message}`)
+        }
+      })
+      return
+    }
     super.onWindowStageCreate(windowStage)
     const tray = this.desktopTray
     if (!tray) {
@@ -140,19 +186,157 @@ export default class EntryAbility extends FlutterAbility {
       const decideClose = (): Promise<boolean> =>
         this.desktopTrayPlugin?.requestCloseDecision() ?? Promise.resolve(false)
       tray.attachMainWindow(windowStage.getMainWindowSync(), decideClose)
-      tray.addToStatusBar().then(() => {
+      tray.addToStatusBar().then((added: boolean) => {
+        if (added) {
+          AppStorage.setOrCreate(TRAY_ADDED_KEY, true)
+        }
         tray.listen((action: string) => this.desktopTrayPlugin?.pushAction(action))
       })
     } catch (err) {
-      console.error(`Init desktop tray failed <= ${err.message ?? err}`)
+      const be = err as BusinessError
+      console.error(`Init desktop tray failed <= ${be.message ?? err}`)
     }
   }
 
+  onWindowStageWillDestroy(windowStage: window.WindowStage): void {
+    if (this.isDesktopLauncher()) {
+      return
+    }
+    super.onWindowStageWillDestroy(windowStage)
+  }
+
+  onWindowStageDestroy(): void {
+    if (this.isDesktopLauncher()) {
+      return
+    }
+    super.onWindowStageDestroy()
+  }
+
+  onForeground(): void {
+    if (this.isDesktopLauncher()) {
+      return
+    }
+    super.onForeground()
+    if (isDesktopDevice() && !this.notifiedReady) {
+      this.notifiedReady = true
+      this.context.getApplicationContext().eventHub.emit(EVENT_MAIN_UI_READY)
+    }
+  }
+
+  onBackground(): void {
+    if (this.isDesktopLauncher()) {
+      return
+    }
+    super.onBackground()
+  }
+
   onDestroy(): void {
+    if (this.isDesktopLauncher()) {
+      this.cleanupLauncher()
+      return
+    }
+    if (isDesktopDevice()) {
+      AppStorage.setOrCreate(MAIN_UI_RUNNING_KEY, false)
+      if (this.showHandler) {
+        this.context.getApplicationContext().eventHub.off(EVENT_SHOW_MAIN_UI, this.showHandler)
+        this.showHandler = undefined
+      }
+    }
     super.onDestroy()
     this.disconnect()
     this.notificationManager?.unsubscribe()
     this.desktopTray?.unlisten()
+  }
+
+  private handleLauncherWant(want: Want): void {
+    if (AppStorage.get<boolean>(MAIN_UI_RUNNING_KEY) === true) {
+      this.context.getApplicationContext().eventHub.emit(EVENT_SHOW_MAIN_UI, want.uri ?? '')
+      this.finishLauncher()
+      return
+    }
+    if (this.launcherBootstrapping) {
+      if (want.uri && want.uri.length > 0) {
+        this.pendingLauncherUri = want.uri
+      }
+      return
+    }
+    this.launcherBootstrapping = true
+    this.bootstrapMainUi(want.uri)
+  }
+
+  private async bootstrapMainUi(uri?: string): Promise<void> {
+    let trayAdded = AppStorage.get<boolean>(TRAY_ADDED_KEY) === true
+    if (!trayAdded) {
+      const tray = new DesktopTray(this.context)
+      trayAdded = await tray.addToStatusBar()
+      AppStorage.setOrCreate(TRAY_ADDED_KEY, trayAdded)
+    }
+
+    const appEventHub = this.context.getApplicationContext().eventHub
+    this.readyHandler = () => {
+      if (this.pendingLauncherUri) {
+        const pending = this.pendingLauncherUri
+        this.pendingLauncherUri = undefined
+        appEventHub.emit(EVENT_SHOW_MAIN_UI, pending)
+      }
+      this.finishLauncher()
+    }
+    appEventHub.on(EVENT_MAIN_UI_READY, this.readyHandler)
+    this.launcherTimer = setTimeout(() => {
+      this.finishLauncher()
+    }, LAUNCHER_FALLBACK_TIMEOUT_MS)
+
+    const targetWant: Want = {
+      bundleName: this.context.applicationInfo.name,
+      abilityName: MAIN_UI_ABILITY_NAME,
+    }
+    const effectiveUri = uri && uri.length > 0 ? uri : this.pendingLauncherUri
+    if (effectiveUri) {
+      targetWant.uri = effectiveUri
+      if (effectiveUri === this.pendingLauncherUri) {
+        this.pendingLauncherUri = undefined
+      }
+    }
+    if (trayAdded) {
+      const options: StartOptions = {
+        processMode: contextConstant.ProcessMode.ATTACH_TO_STATUS_BAR_ITEM,
+        startupVisibility: contextConstant.StartupVisibility.STARTUP_SHOW,
+      }
+      this.context.startAbility(targetWant, options).catch((err: BusinessError) => {
+        console.error(`startAbility attach failed <= code=${err.code} ${err.message}`)
+        this.context.startAbility(targetWant).catch((fallbackErr: BusinessError) => {
+          console.error(`startAbility fallback failed <= code=${fallbackErr.code} ${fallbackErr.message}`)
+          this.finishLauncher()
+        })
+      })
+      return
+    }
+    this.context.startAbility(targetWant).catch((err: BusinessError) => {
+      console.error(`startAbility MainUiAbility failed <= code=${err.code} ${err.message}`)
+      this.finishLauncher()
+    })
+  }
+
+  private cleanupLauncher(): void {
+    if (this.launcherTimer !== -1) {
+      clearTimeout(this.launcherTimer)
+      this.launcherTimer = -1
+    }
+    if (this.readyHandler) {
+      this.context.getApplicationContext().eventHub.off(EVENT_MAIN_UI_READY, this.readyHandler)
+      this.readyHandler = undefined
+    }
+  }
+
+  private finishLauncher(): void {
+    if (this.launcherTerminated) {
+      return
+    }
+    this.launcherTerminated = true
+    this.cleanupLauncher()
+    this.context.terminateSelf().catch((err: BusinessError) => {
+      console.error(`terminateSelf launcher failed <= code=${err.code} ${err.message}`)
+    })
   }
 
   updateTrayMenu(state: TrayMenuState): void {
@@ -258,6 +442,14 @@ export default class EntryAbility extends FlutterAbility {
       console.log(`Call moveAbilityToBackground failed <= ${err.message ?? err}`)
     }).finally(() => {
       result.success(true)
+    })
+  }
+
+  handleExitApp(result: MethodResult): void {
+    this.desktopTray?.markPendingExit()
+    result.success(true)
+    this.context.terminateSelf().catch((err: Error) => {
+      console.error(`Call terminateSelf failed <= ${err.message ?? err}`)
     })
   }
 
