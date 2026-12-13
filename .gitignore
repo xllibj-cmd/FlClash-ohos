@@ -79,3 +79,56 @@ devtools_options.yaml
 .fvm/
 .fvmrc
 /coverage/lcov.info
+# HarmonyOS / DevEco Studio / Hvigor / OHPM
+.hvigor/
+.deveco/
+oh_modules/
+node_modules/
+**/oh-package-lock.json5
+**/BuildProfile.ets
+ohos/**/build/
+ohos/**/.cxx/
+ohos/**/.preview/
+ohos/**/.test/
+ohos/**/libs/**/*.so
+*.hap
+*.hsp
+*.har
+*.app
+*.hnp
+
+# Go / Rust native build artifacts
+/core/*.so
+/core/*.a
+/core/ohos/*.so
+/core/ohos/*.a
+/plugins/rust_api/rust/target/
+
+# IDE & OS local configuration
+.arts/
+.codeartsdoer/
+.jlsp/
+.preferences/
+local.properties
+*.swo
+*~
+Thumbs.db
+Desktop.ini
+
+# Signing certificates, secrets & credentials
+*.p12
+*.cer
+*.p7b
+*.csr
+*.pem
+*.key
+*.jks
+*.keystore
+key.properties
+.env
+.env.*
+!.env.example
+*signing*.json
+*signing*.json5
+*credentials*.json
+*.secret
