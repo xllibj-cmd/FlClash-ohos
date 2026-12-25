@@ -47,6 +47,9 @@ class _FakeDesktopTray implements DesktopTrayPort {
   }
 
   @override
+  bool get listsGroups => false;
+
+  @override
   Future<void> shutdown() async {}
 
   @override
@@ -102,11 +105,12 @@ TrayState _trayState() {
     autoLaunch: false,
     systemProxy: false,
     tunEnable: false,
+    tunActive: false,
     isStart: false,
     groups: const [],
-    selectedMap: const {},
+    selectedNames: const {},
     showTrayTitle: true,
-    safeMode: false,
+    developerBuild: false,
   );
 }
 

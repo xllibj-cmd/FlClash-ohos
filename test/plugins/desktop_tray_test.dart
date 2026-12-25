@@ -15,12 +15,13 @@ TrayState _trayState({required bool isStart, bool suspended = false}) {
     autoLaunch: false,
     systemProxy: false,
     tunEnable: false,
+    tunActive: false,
     isStart: isStart,
     suspended: suspended,
     groups: const [],
-    selectedMap: const {},
+    selectedNames: const {},
     showTrayTitle: true,
-    safeMode: false,
+    developerBuild: false,
   );
 }
 
@@ -52,7 +53,13 @@ void main() {
     await messenger.handlePlatformMessage(
       channel.name,
       channel.codec.encodeMethodCall(MethodCall(method, arguments)),
-      (data) => reply.complete(channel.codec.decodeMessage(data)),
+      (data) async {
+        try {
+          reply.complete(await channel.codec.decodeEnvelope(data));
+        } catch (e) {
+          reply.completeError(e);
+        }
+      },
     );
     return reply.future;
   }

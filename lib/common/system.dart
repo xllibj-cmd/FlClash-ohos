@@ -4,6 +4,7 @@ import 'package:fl_clash/common/constant.dart';
 import 'package:fl_clash/common/print.dart';
 import 'package:fl_clash/common/system_dns.dart';
 import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/plugins/app.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
@@ -52,7 +53,7 @@ class System {
   /// The OS major version: the API level on Android, the macOS major
   /// version, 10 on Windows 10 and 11 alike, and 0 elsewhere.
   Future<int> init(
-    Future<({int sdkInt, bool isTelevision})> Function() androidDevice,
+    Future<({int sdkInt, bool isTelevision, bool isDesktop})> Function() androidDevice,
   ) async {
     if (isAndroid || isOhos) {
       final info = await androidDevice();

@@ -93,7 +93,7 @@ void main() {
       LocaleManager,
       ThemeManager,
       AndroidManager,
-      TileManager,
+
       OhosTrayManager,
       AppStateManager,
       CoreManager,

@@ -53,6 +53,9 @@ class OhosDesktopTray implements DesktopTrayPort {
   }
 
   @override
+  bool get listsGroups => false;
+
+  @override
   Future<void> listen() async {
     await methodChannel.invokeMethod<bool>('listen');
   }
