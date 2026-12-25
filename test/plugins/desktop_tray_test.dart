@@ -55,7 +55,7 @@ void main() {
       channel.codec.encodeMethodCall(MethodCall(method, arguments)),
       (data) async {
         try {
-          reply.complete(await channel.codec.decodeEnvelope(data));
+          reply.complete(await channel.codec.decodeEnvelope(data ?? ByteData(0)));
         } catch (e) {
           reply.completeError(e);
         }
