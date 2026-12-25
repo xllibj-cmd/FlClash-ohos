@@ -14,7 +14,7 @@ import { Lock } from '../utils/Lock'
 import { publishEvent } from '../utils/Event'
 import { ChunkedSender, ChunkedReader } from '../utils/Rpc'
 import { hiAppEvent } from '@kit.PerformanceAnalysisKit'
-import { util } from '@kit.ArkTS'
+import { fileIo as fs } from '@kit.CoreFileKit'
 import ServicePlugin from '../plugins/ServicePlugin'
 import AbilityConstant from '@ohos.app.ability.AbilityConstant'
 import AppPlugin from '../plugins/AppPlugin'
@@ -49,10 +49,41 @@ export class CallbackStub extends rpc.RemoteObject {
   onRemoteMessageRequest(code: number, send: rpc.MessageSequence, reply: rpc.MessageSequence, option: rpc.MessageOption): boolean | Promise<boolean> {
     const data = this.reader.read(send)
     if (data !== null) {
-      if (this.getDescriptor() === 'invokeMethod' || this.getDescriptor() === 'setEventListener') {
-        this.onResult(util.TextEncoder.create().encodeInto(data))
+      this.onResult(data)
+    }
+    return true
+  }
+}
+
+export class FrameStub extends rpc.RemoteObject {
+  private onFrame: (session: number, data: Uint8Array) => void
+  private reader: ChunkedReader = new ChunkedReader()
+  private session: number = 0
+  private pending: Uint8Array[] = []
+
+  constructor(descriptor: string, onFrame: (session: number, data: Uint8Array) => void) {
+    super(descriptor)
+    this.onFrame = onFrame
+  }
+
+  bindSession(session: number): void {
+    this.session = session
+    if (session > 0 && this.pending.length > 0) {
+      const queued = this.pending
+      this.pending = []
+      for (let i = 0; i < queued.length; i++) {
+        this.onFrame(session, queued[i])
+      }
+    }
+  }
+
+  onRemoteMessageRequest(code: number, send: rpc.MessageSequence, reply: rpc.MessageSequence, option: rpc.MessageOption): boolean | Promise<boolean> {
+    const bytes = this.reader.readBytes(send)
+    if (bytes !== null) {
+      if (this.session > 0) {
+        this.onFrame(this.session, bytes)
       } else {
-        this.onResult(data)
+        this.pending.push(bytes)
       }
     }
     return true
@@ -77,6 +108,7 @@ export default class EntryAbility extends FlutterAbility {
   private sender: ChunkedSender = new ChunkedSender()
   private notificationManager: NotificationManager | undefined
   private connecting: Promise<Connection> | undefined
+  private connectionGeneration: number = 0
   private disconnecting: Promise<void> | undefined
   private onDisconnected: ((message: string) => void) | undefined
   private unlock: (() => void) | undefined
@@ -95,6 +127,8 @@ export default class EntryAbility extends FlutterAbility {
   private launcherBootstrapping: boolean = false
   private pendingLauncherUri: string | undefined
   private notifiedReady: boolean = false
+  private activeSessions: Map<number, FrameStub> = new Map<number, FrameStub>()
+  private frameSendQueue: Promise<void> = Promise.resolve()
 
   protected isDesktopLauncher(): boolean {
     return isDesktopDevice()
@@ -366,8 +400,7 @@ export default class EntryAbility extends FlutterAbility {
             this.unlock()
             this.unlock = undefined
           }
-          this.connecting = undefined
-          this.onDisconnected?.(`Failed to connect VpnExtAbility: ${err.message ?? err}`)
+          if (!this.disconnecting) this.connecting = undefined
           throw err
         })
       })
@@ -375,40 +408,50 @@ export default class EntryAbility extends FlutterAbility {
   }
 
   private connectService(want: Want, context: common.UIAbilityContext): Promise<Connection> {
+    const generation = ++this.connectionGeneration
     return new Promise((resolve, reject) => {
       let id = -1
+      let timer = -1
+      let connected = false
       id = context.connectServiceExtensionAbility(want, {
         onConnect: (elementName: bundleManager.ElementName, remote: rpc.RemoteObject) => {
+          if (generation !== this.connectionGeneration) return
+          clearTimeout(timer)
+          connected = true
           resolve({id, remote})
         },
         onDisconnect: (elementName: bundleManager.ElementName) => {
-          this.connecting = undefined
-          if (this.disconnecting) {
-            this.disconnecting.finally(() => {
-              if (this.unlock) {
-                this.unlock()
-                this.unlock = undefined
-              }
-              this.disconnecting = undefined
-            })
-          } else {
-            if (this.unlock) {
-              this.unlock()
-              this.unlock = undefined
-            }
-            this.onDisconnected?.(`${elementName.abilityName} disconnected unexpectedly`)
+          if (generation !== this.connectionGeneration) return
+          clearTimeout(timer)
+          this.connectionGeneration++
+          const diag = this.readVpnDiagTail()
+          const suffix = diag.length > 0 ? ` | ${diag}` : ''
+          if (!connected) {
+            reject(new Error(`VpnExtAbility disconnected during connection${suffix}`))
+            return
           }
+          this.connecting = undefined
+          this.activeSessions.clear()
+          this.unlock?.()
+          this.unlock = undefined
+          this.onDisconnected?.(`${elementName.abilityName} disconnected unexpectedly${suffix}`)
         },
         onFailed: (code: number) => {
-          this.connecting = undefined
+          clearTimeout(timer)
           reject(new Error(`connectServiceExtensionAbility failed: ${code}`))
         },
       } as common.ConnectOptions)
+      timer = setTimeout(() => {
+        if (generation !== this.connectionGeneration || connected) return
+        this.connectionGeneration++
+        reject(new Error('VpnExtAbility connection timed out'))
+        context.disconnectServiceExtensionAbility(id).catch(() => {})
+      }, 15000)
     })
   }
 
   private ensureConnected(): Promise<rpc.RemoteObject> {
-    if (!this.connecting){
+    if (!this.connecting) {
       this.connecting = this.connect()
       publishEvent('SERVICE_YIELD', '')
     }
@@ -416,20 +459,27 @@ export default class EntryAbility extends FlutterAbility {
   }
 
   private disconnect(): Promise<void> {
-    if (!this.unlock) this.lock.revoke(this.context.abilityInfo.name)
+    if (this.disconnecting) return this.disconnecting
+    const active = this.connecting
+    if (!active) return Promise.resolve()
+    this.connecting = undefined
+    this.activeSessions.clear()
+    this.disconnecting = active.then((connection: Connection) => {
+      this.connectionGeneration++
+      return this.context.disconnectServiceExtensionAbility(connection.id)
+    }).catch((err: Error) => {
+      console.log(`Disconnect VpnExtAbility failed: ${err.message}`)
+    }).finally(() => {
+      this.unlock?.()
+      this.unlock = undefined
+      this.disconnecting = undefined
+    })
+    return this.disconnecting
+  }
 
-    if (this.connecting) {
-      return this.connecting.then((connection: Connection) => {
-        if (!this.disconnecting) this.disconnecting = this.context.disconnectServiceExtensionAbility(connection.id)
-        return this.disconnecting
-      })
-    } else {
-      if (this.unlock) {
-        this.unlock()
-        this.unlock = undefined
-      }
-      return Promise.resolve()
-    }
+  private connectedRemote(): Promise<rpc.RemoteObject> {
+    if (!this.connecting) return Promise.reject(new Error('VpnExtAbility disconnected'))
+    return this.connecting.then((connection: Connection) => connection.remote)
   }
 
   handleMoveTaskToBack(result: MethodResult): Promise<void> {
@@ -470,14 +520,18 @@ export default class EntryAbility extends FlutterAbility {
     })
   }
 
-  handleInit(callbackStub: CallbackStub): Promise<rpc.RequestResult> {
+  handleInit(): Promise<string> {
     return this.ensureConnected().then((remote: rpc.RemoteObject) => {
       const options = new rpc.MessageOption()
       const send = rpc.MessageSequence.create()
       const reply = rpc.MessageSequence.create()
-      options.setAsync(true)
-      send.writeRemoteObject(callbackStub)
-      return remote.sendMessageRequest(RPCType.setEventListener, send, reply, options).finally(() => {
+      options.setAsync(false)
+      return remote.sendMessageRequest(RPCType.initCore, send, reply, options).then((requestResult: rpc.RequestResult) => {
+        if (requestResult.errCode !== 0) {
+          return `initCore IPC failed: ${requestResult.errCode}`
+        }
+        return requestResult.reply.readString()
+      }).finally(() => {
         send.reclaim()
         reply.reclaim()
       })
@@ -485,19 +539,85 @@ export default class EntryAbility extends FlutterAbility {
   }
 
   handleShutdown(): Promise<void> {
-    return this.disconnect()
+    const sessions = Array.from(this.activeSessions.keys())
+    this.activeSessions.clear()
+    const closes = sessions.map((session: number) => this.handleCloseFrameSession(session).catch(() => {
+    }))
+    return Promise.all(closes).then(() => this.disconnect())
   }
 
-  handleInvokeMethod(data: string, callbackStub: CallbackStub): Promise<rpc.RequestResult> {
-    return this.ensureConnected().then((remote: rpc.RemoteObject) => {
-      return this.sender.send(remote, RPCType.invokeMethod, data, (send: rpc.MessageSequence) => {
-        send.writeRemoteObject(callbackStub)
+  handleOpenFrameSession(onFrame: (session: number, data: Uint8Array) => void): Promise<number> {
+    return this.connectedRemote().then((remote: rpc.RemoteObject) => {
+      const stub = new FrameStub('frameSession', onFrame)
+      const options = new rpc.MessageOption()
+      const send = rpc.MessageSequence.create()
+      const reply = rpc.MessageSequence.create()
+      options.setAsync(false)
+      send.writeRemoteObject(stub)
+      return remote.sendMessageRequest(RPCType.openFrameSession, send, reply, options).then((requestResult: rpc.RequestResult) => {
+        if (requestResult.errCode !== 0) {
+          throw new Error(`openFrameSession IPC failed: ${requestResult.errCode}`)
+        }
+        const session = requestResult.reply.readLong()
+        if (session > 0) {
+          this.activeSessions.set(session, stub)
+          stub.bindSession(session)
+        }
+        return session
+      }).finally(() => {
+        send.reclaim()
+        reply.reclaim()
+      })
+    })
+  }
+
+  handleSendFrame(session: number, frame: Uint8Array): Promise<boolean> {
+    const run = (): Promise<boolean> => {
+      return this.connectedRemote().then((remote: rpc.RemoteObject) => {
+        return this.sender.sendBytesWithReply<string>(
+          remote,
+          RPCType.sendFrame,
+          frame,
+          (send: rpc.MessageSequence) => {
+            send.writeLong(session)
+          },
+          (reply: rpc.MessageSequence) => reply.readString(),
+        ).then((status: string) => {
+          if (status === 'OK') {
+            return true
+          }
+          if (status.length === 0) {
+            throw new Error(`VpnExtAbility empty reply (session=${session},len=${frame.length})`)
+          }
+          throw new Error(status)
+        })
+      })
+    }
+    const next = this.frameSendQueue.then(run, run)
+    this.frameSendQueue = next.then(() => {
+    }, () => {
+    })
+    return next
+  }
+
+  handleCloseFrameSession(session: number): Promise<void> {
+    this.activeSessions.delete(session)
+    return this.connectedRemote().then((remote: rpc.RemoteObject) => {
+      const options = new rpc.MessageOption()
+      const send = rpc.MessageSequence.create()
+      const reply = rpc.MessageSequence.create()
+      options.setAsync(true)
+      send.writeLong(session)
+      return remote.sendMessageRequest(RPCType.closeFrameSession, send, reply, options).then(() => {
+      }).finally(() => {
+        send.reclaim()
+        reply.reclaim()
       })
     })
   }
 
   handleStartService(vpnOptions: VpnOptions, runTime: number, resultStub: ResultStub): Promise<rpc.RequestResult> {
-    return this.ensureConnected().then((remote: rpc.RemoteObject) => {
+    return this.connectedRemote().then((remote: rpc.RemoteObject) => {
       return this.sender.send(remote, RPCType.startService, JSON.stringify(vpnOptions), (send: rpc.MessageSequence) => {
         send.writeLong(runTime)
         send.writeRemoteObject(resultStub)
@@ -506,7 +626,7 @@ export default class EntryAbility extends FlutterAbility {
   }
 
   handleStopService(resultStub: ResultStub): Promise<rpc.RequestResult> {
-    return this.ensureConnected().then((remote: rpc.RemoteObject) => {
+    return this.connectedRemote().then((remote: rpc.RemoteObject) => {
       const options = new rpc.MessageOption()
       const send = rpc.MessageSequence.create()
       const reply = rpc.MessageSequence.create()
@@ -520,7 +640,7 @@ export default class EntryAbility extends FlutterAbility {
   }
 
   handleGetRunTime(): Promise<number> {
-    return this.ensureConnected().then((remote: rpc.RemoteObject) => {
+    return this.connectedRemote().then((remote: rpc.RemoteObject) => {
       const options = new rpc.MessageOption()
       const send = rpc.MessageSequence.create()
       const reply = rpc.MessageSequence.create()
@@ -532,6 +652,35 @@ export default class EntryAbility extends FlutterAbility {
         reply.reclaim()
       })
     })
+  }
+
+  private readVpnDiagTail(): string {
+    try {
+      const diagPath = `${this.context.getApplicationContext().cacheDir}/vpn_diag.log`
+      if (!fs.accessSync(diagPath)) {
+        return ''
+      }
+      const raw = fs.readTextSync(diagPath).trim()
+      if (raw.length === 0) {
+        return ''
+      }
+      const lines = raw.split(/\r?\n/)
+      let crashLine = ''
+      for (let i = lines.length - 1; i >= 0; i--) {
+        if (lines[i].includes('[CRASH')) {
+          crashLine = lines[i].trim()
+          break
+        }
+      }
+      const tail = raw.length > 360 ? raw.slice(raw.length - 360) : raw
+      const normalizedTail = tail.replace(/\s+/g, ' ')
+      if (crashLine.length > 0) {
+        return `${crashLine} | ${normalizedTail}`
+      }
+      return normalizedTail
+    } catch (_err) {
+      return ''
+    }
   }
 
   setOnDisconnected(callback: (message: string) => void): void {

@@ -1,12 +1,10 @@
 export {
-  invokeMethod,
-  startTUN,
-  quickSetup,
-  setEventListener,
-  getTotalTraffic,
-  getTraffic,
-  stopTun,
-  forceGC,
-  updateDns,
-  resetNetwork,
-} from 'libcore.so'
+  initDiagnostics,
+  startCore,
+  openSession,
+  sendFrame,
+  sendFrameDiag,
+  closeSession,
+  setPlatformHost,
+  adoptFd,
+} from 'libcore.so';

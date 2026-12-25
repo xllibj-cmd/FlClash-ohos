@@ -9,7 +9,6 @@ const _ageArmorHeader = '-----BEGIN AGE ENCRYPTED FILE-----';
 extension FileExt on File {
   Future<void> safeCopy(String newPath) async {
     if (!await exists()) {
-      await create(recursive: true);
       return;
     }
     final targetFile = File(newPath);
@@ -69,10 +68,11 @@ extension FileExt on File {
 
 extension FileSystemEntityExt on FileSystemEntity {
   Future<void> safeDelete({bool recursive = false}) async {
-    if (!await exists()) {
+    try {
+      await delete(recursive: recursive);
+    } on PathNotFoundException {
       return;
     }
-    await delete(recursive: recursive);
   }
 }
 

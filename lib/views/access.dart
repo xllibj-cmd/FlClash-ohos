@@ -4,7 +4,6 @@ import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/features/form/form.dart';
 import 'package:fl_clash/models/models.dart';
-import 'package:fl_clash/plugins/app.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
@@ -12,6 +11,10 @@ import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'access_items.dart';
+
+export 'access_items.dart' show PackageListItem;
 
 class AccessView extends ConsumerStatefulWidget {
   const AccessView({super.key, this.isOhos});
@@ -166,9 +169,8 @@ class _AccessViewState extends ConsumerState<AccessView>
 
   Future<void> _handleGrantInstalledAppsPermission() async {
     final appLocalizations = context.appLocalizations;
-    final granted = await ref
-        .read(systemActionProvider.notifier)
-        .requestInstalledAppsPermission();
+    final systemAction = ref.read(systemActionProvider.notifier);
+    final granted = await systemAction.requestInstalledAppsPermission();
     if (!mounted) {
       return;
     }
@@ -180,7 +182,7 @@ class _AccessViewState extends ConsumerState<AccessView>
         confirmText: appLocalizations.settings,
       );
       if (res == true) {
-        await app?.openAppSettings();
+        await systemAction.openAppSettings();
       }
       return;
     }
@@ -445,6 +447,7 @@ class _AccessViewState extends ConsumerState<AccessView>
 
   Widget _buildContent({
     required List<Package> packages,
+    required Map<String, int> indices,
     required bool isSearching,
   }) {
     return NullStatusSwitcher(
@@ -470,7 +473,11 @@ class _AccessViewState extends ConsumerState<AccessView>
               )
             : null,
       ),
-      child: _PackageList(packages: packages, onSelected: _handleSelected),
+      child: _PackageList(
+        packages: packages,
+        indices: indices,
+        onSelected: _handleSelected,
+      ),
     );
   }
 
@@ -511,9 +518,11 @@ class _AccessViewState extends ConsumerState<AccessView>
         )
         .whereMatches(query, (package) => [package.label, package.packageName])
         .toList();
-    final viewPackageNames = {
-      for (final package in viewPackages) package.packageName,
+    final indices = {
+      for (var i = 0; i < viewPackages.length; i++)
+        viewPackages[i].packageName: i,
     };
+    final viewPackageNames = indices.keys;
     final needsInstalledAppsPermission =
         packages.isEmpty && !_installedAppsPermissionGranted;
     // Only a choice of the user's changes the bar: a list still loading or
@@ -586,6 +595,7 @@ class _AccessViewState extends ConsumerState<AccessView>
                   status: !accessControl.enable,
                   child: _buildContent(
                     packages: viewPackages,
+                    indices: indices,
                     isSearching: query.isNotEmpty,
                   ),
                 ),
@@ -608,9 +618,14 @@ List<String> _parsePackageNames(String text) => text
     .toList();
 
 class _PackageList extends ConsumerStatefulWidget {
-  const _PackageList({required this.packages, required this.onSelected});
+  const _PackageList({
+    required this.packages,
+    required this.indices,
+    required this.onSelected,
+  });
 
   final List<Package> packages;
+  final Map<String, int> indices;
   final ValueSetter<String> onSelected;
 
   @override
@@ -636,6 +651,7 @@ class _PackageListState extends ConsumerState<_PackageList>
   @override
   Widget build(BuildContext context) {
     final packages = widget.packages;
+    final indices = widget.indices;
     final selected = ref
         .watch(accessControlStateProvider.select((state) => state.currentList))
         .toSet();
@@ -650,6 +666,8 @@ class _PackageListState extends ConsumerState<_PackageList>
         scrollCacheExtent: arrivalCacheExtent,
         itemCount: packages.length,
         itemExtent: 72,
+        findChildIndexCallback: (key) =>
+            key is ValueKey<String> ? indices[key.value] : null,
         itemBuilder: (_, index) {
           final package = packages[index];
           final value = selected.contains(package.packageName);
@@ -747,83 +765,6 @@ class _AccessStatus extends ConsumerWidget {
               onPressed: onEnable,
             ),
         ],
-      ),
-    );
-  }
-}
-
-class PackageListItem extends StatelessWidget {
-  final Package package;
-  final bool value;
-  final void Function(bool?) onChanged;
-
-  const PackageListItem({
-    super.key,
-    required this.package,
-    required this.value,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return ListItem.checkbox(
-      leading: PackageIcon(
-        packageName: package.packageName,
-        size: 48,
-        fallback: _PackageIconFallback(label: package.label),
-      ),
-      title: Text(
-        package.label,
-        style: const TextStyle(overflow: TextOverflow.ellipsis),
-        maxLines: 1,
-      ),
-      subtitle: Text(
-        package.packageName,
-        style: const TextStyle(overflow: TextOverflow.ellipsis),
-        maxLines: 1,
-      ),
-      value: value,
-      onChanged: onChanged,
-    );
-  }
-}
-
-class _PackageIconFallback extends StatelessWidget {
-  final String label;
-
-  const _PackageIconFallback({required this.label});
-
-  @override
-  Widget build(BuildContext context) {
-    final mark = monogramMark(label);
-    final body = (48 * appIconBodies.linux).roundToDouble();
-    if (mark.isNotEmpty) {
-      return Center(
-        child: InsetWell(
-          size: body,
-          label: mark,
-          padding: const EdgeInsets.all(6),
-          style: AppTextStyle.title3.of(context, emphasized: true),
-        ),
-      );
-    }
-    final colorScheme = context.colorScheme;
-    return Center(
-      child: SizedBox.square(
-        dimension: body,
-        child: DecoratedBox(
-          decoration: ShapeDecoration(
-            color: SurfaceLevel.inset.colorOf(colorScheme),
-            shape: AppShape.all(AppCorner.fit(body)),
-          ),
-          child: Center(
-            child: GlyphIcon(
-              AppGlyphs.appsList,
-              size: 20,
-              color: colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ),
       ),
     );
   }

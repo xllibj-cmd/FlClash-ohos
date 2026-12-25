@@ -1,0 +1,188 @@
+diff --git a/crates/dylib/src/lib.rs b/crates/dylib/src/lib.rs
+index ebcd7a2..8759915 100644
+--- a/crates/dylib/src/lib.rs
++++ b/crates/dylib/src/lib.rs
+@@ -13,7 +13,9 @@
+ 
+ use std::ffi::CStr;
+ use std::fs;
+-use std::io::{self, Write as _};
++use std::io;
++#[cfg(any(not(target_env = "ohos"), test))]
++use std::io::Write as _;
+ use std::ops::Deref;
+ use std::path::Path;
+ 
+@@ -90,6 +92,13 @@ pub unsafe fn open(
+     pinned: Option<&'static str>,
+     elevated: bool,
+ ) -> Result<Opened, Error> {
++    #[cfg(target_env = "ohos")]
++    if !bundle_library(path, spec.file_name) {
++        return Ok(Opened::Missing(format!(
++            "{}: not an OHOS bundle library",
++            path.display()
++        )));
++    }
+     let Some(pinned) = pinned else {
+         // SAFETY: the caller vouches for `path`.
+         return Ok(match unsafe { libloading::Library::new(path) } {
+@@ -102,6 +111,14 @@ pub unsafe fn open(
+         Err(err) => return Ok(Opened::Missing(format!("{}: {err}", path.display()))),
+     };
+     check(path, &bytes, pinned, elevated)?;
++    #[cfg(target_env = "ohos")]
++    {
++        // SAFETY: OHOS protects the installed bundle from app writes and rejects /proc/self/fd.
++        let lib = unsafe { libloading::Library::new(path) }
++            .map_err(|err| Error::Stage(format!("{}: {err}", path.display())))?;
++        Ok(Opened::Loaded(lib.into()))
++    }
++    #[cfg(not(target_env = "ohos"))]
+     load(spec, &bytes)
+         .map(Opened::Loaded)
+         .map_err(|err| Error::Stage(err.to_string()))
+@@ -142,7 +159,21 @@ fn check(path: &Path, bytes: &[u8], pinned: &'static str, elevated: bool) -> Res
+     })
+ }
+ 
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_env = "ohos", test))]
++fn bundle_library(path: &Path, file_name: &str) -> bool {
++    use std::path::Component::Normal;
++
++    let Ok(relative) = path.strip_prefix("/data/storage/el1/bundle/libs") else {
++        return false;
++    };
++    let mut parts = relative.components();
++    matches!(
++        (parts.next(), parts.next(), parts.next()),
++        (Some(Normal(_)), Some(Normal(file)), None) if file == file_name
++    )
++}
++
++#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+ fn load(spec: &Spec, bytes: &[u8]) -> io::Result<Library> {
+     use std::os::fd::{AsRawFd, FromRawFd};
+     // SAFETY: a valid NUL-terminated name and flags; the result is checked below.
+diff --git a/crates/platform/src/clock.rs b/crates/platform/src/clock.rs
+index aeb1531..73207c6 100644
+--- a/crates/platform/src/clock.rs
++++ b/crates/platform/src/clock.rs
+@@ -49,7 +49,7 @@ pub fn local_utc_offset(_unix: i64) -> i32 {
+ }
+ 
+ /// Android's app seccomp policy kills the process on `settimeofday` rather than failing it.
+-#[cfg(all(unix, not(target_os = "android")))]
++#[cfg(all(unix, not(any(target_os = "android", target_env = "ohos"))))]
+ pub fn set_system_time(time: std::time::SystemTime) -> std::io::Result<()> {
+     let since = time
+         .duration_since(std::time::UNIX_EPOCH)
+@@ -97,7 +97,7 @@ pub fn set_system_time(time: std::time::SystemTime) -> std::io::Result<()> {
+     Ok(())
+ }
+ 
+-#[cfg(not(any(all(unix, not(target_os = "android")), windows)))]
++#[cfg(not(any(all(unix, not(any(target_os = "android", target_env = "ohos"))), windows)))]
+ pub fn set_system_time(_time: std::time::SystemTime) -> std::io::Result<()> {
+     Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+ }
+diff --git a/crates/platform/src/sockopt.rs b/crates/platform/src/sockopt.rs
+index 79cd2ca..0b16d54 100644
+--- a/crates/platform/src/sockopt.rs
++++ b/crates/platform/src/sockopt.rs
+@@ -76,7 +76,7 @@ pub fn send_space<T: ?Sized>(_stream: &T) -> Option<usize> {
+ 
+ /// Whether TCP keep-alive may be turned on; mihomo keeps it off on Android whatever the profile
+ /// says (`component/keepalive/tcp_keepalive.go::SetDisableKeepAlive`).
+-pub const KEEP_ALIVE: bool = !cfg!(target_os = "android");
++pub const KEEP_ALIVE: bool = !cfg!(any(target_os = "android", target_env = "ohos"));
+ 
+ /// The keep-alive idle time and probe interval where the profile gives none or zero: sing-box's,
+ /// not the 15 s mihomo takes from Go.
+diff --git a/crates/tsnet/build_plan.rs b/crates/tsnet/build_plan.rs
+index 00381ad..b39ac16 100644
+--- a/crates/tsnet/build_plan.rs
++++ b/crates/tsnet/build_plan.rs
+@@ -124,8 +124,7 @@ pub struct GoTarget {
+ 
+ pub fn go_target(os: &str, env: &str, arch: &str) -> Option<GoTarget> {
+     let os = match os {
+-        // Go has no HarmonyOS port, and its Linux one assumes glibc or musl's ABI.
+-        _ if env == "ohos" => return None,
++        "linux" if env == "ohos" => "openharmony",
+         "macos" => "darwin",
+         "windows" => "windows",
+         "linux" => "linux",
+@@ -177,6 +176,13 @@ pub fn c_compiler(
+         }
+         "windows" if target.arch == "arm64" => ("aarch64-w64-mingw32-clang".into(), Vec::new()),
+         "windows" => ("gcc".into(), Vec::new()),
++        "openharmony" => match named {
++            Some(program) => {
++                link_flags = Some("-Wl,-soname,libconcord_tsnet.so".to_string());
++                (program.to_os_string(), Vec::new())
++            }
++            None => return Err("it names no C compiler for cgo".into()),
++        },
+         _ => match named {
+             Some(program) => (program.to_os_string(), Vec::new()),
+             None if native => ("cc".into(), Vec::new()),
+diff --git a/crates/tsnet/src/lib.rs b/crates/tsnet/src/lib.rs
+index 9536b5c..2583821 100644
+--- a/crates/tsnet/src/lib.rs
++++ b/crates/tsnet/src/lib.rs
+@@ -141,6 +141,10 @@ fn candidates(elevated: bool) -> Vec<PathBuf> {
+     if let Some(path) = std::env::var_os("CONCORD_TSNET_LIB").filter(|_| !elevated) {
+         out.push(PathBuf::from(path));
+     }
++    #[cfg(any(target_os = "linux", target_os = "android"))]
++    if let Some(dir) = concord_library_dir() {
++        out.push(dir.join(LIBRARY_NAME));
++    }
+     if let Some(dir) = std::env::current_exe()
+         .ok()
+         .and_then(|exe| exe.parent().map(PathBuf::from))
+@@ -157,6 +161,22 @@ fn candidates(elevated: bool) -> Vec<PathBuf> {
+     out
+ }
+ 
++#[cfg(any(target_os = "linux", target_os = "android"))]
++fn concord_library_dir() -> Option<PathBuf> {
++    let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
++    mapped_concord_library_dir(&maps)
++}
++
++#[cfg(any(target_os = "linux", target_os = "android"))]
++fn mapped_concord_library_dir(maps: &str) -> Option<PathBuf> {
++    maps.lines().find_map(|line| {
++        let path = line.split_whitespace().nth(5)?;
++        let path = path.strip_suffix(" (deleted)").unwrap_or(path);
++        let path = PathBuf::from(path);
++        (path.file_name()? == "libconcord.so").then(|| path.parent().map(PathBuf::from))?
++    })
++}
++
+ /// Process-wide, even when several nodes share this runtime.
+ pub fn runtime_bytes() -> Option<u64> {
+     let read = Library::loaded()?.ok()?.runtime_bytes?;
+diff --git a/crates/tsnet/tests/build_plan.rs b/crates/tsnet/tests/build_plan.rs
+index 64f8a3b..e3bd0f3 100644
+--- a/crates/tsnet/tests/build_plan.rs
++++ b/crates/tsnet/tests/build_plan.rs
+@@ -40,7 +40,14 @@ fn each_platform_concord_ships_has_a_go_target() {
+     }
+     assert_eq!(build_plan::go_target("ios", "", "aarch64"), None);
+     assert_eq!(build_plan::go_target("linux", "", "arm"), None);
+-    assert_eq!(build_plan::go_target("linux", "ohos", "aarch64"), None);
++    assert_eq!(
++        build_plan::go_target("linux", "ohos", "aarch64"),
++        Some(GoTarget {
++            os: "openharmony",
++            arch: "arm64",
++            arm: None,
++        })
++    );
+ }
+ 
+ /// Programs a build looks for, each a file made to be run, in a directory on a `PATH`.

@@ -2,7 +2,7 @@
 
 ## 上游项目
 
-- 上游仓库：[https://github.com/Kepler16f/FlClash-ohos](https://github.com/Kepler16f/FlClash-ohos)（基于 `v0.9.5-ohos-4` / `b9ec8979`，源项目 [chen08209/FlClash](https://github.com/chen08209/FlClash)，遵循 GPL-3.0 协议，详见 `LICENSE`）
+- 上游仓库：[https://github.com/Kepler16f/FlClash-ohos](https://github.com/Kepler16f/FlClash-ohos)（基于 `v0.9.7-ohos` / `178e263d`，源项目 [concord-net/FlClash](https://github.com/concord-net/FlClash)，遵循 GPL-3.0 协议，详见 `LICENSE`）
 
 ## 相对原项目的主要改动
 
@@ -17,4 +17,4 @@
    - 移除重复的自定义托盘“退出”菜单项，并修复 `system.exit()` 在鸿蒙 PC 下经原生 `AppPlugin.exitApp` 调用 `terminateSelf()`（配合 `removeMissionAfterTerminate: true`）彻底退出进程。
 4. **测试与工程配置完善**
    - 补充鸿蒙 PC 托盘与退出相关 Dart 单元测试（`test/manager/ohos_tray_manager_test.dart`、`test/plugins/desktop_tray_test.dart`、`test/plugins/app_test.dart`、`test/application_test.dart`）。
-   - 扩展 `.gitignore` 覆盖 HarmonyOS/Hvigor/OHPM 产物、Go/Rust 原生编译输出、本地 IDE 配置与签名凭据。
+   - 扩展 `.gitignore` 覆盖 HarmonyOS/Hvigor/OHPM 产物、Rust 原生编译输出、本地 IDE 配置与签名凭据。

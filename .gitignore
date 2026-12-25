@@ -67,11 +67,12 @@ docs/
 /libclash/
 /android/app/src/main/jniLibs/
 /services/helper/target
+/android/core/jni/target
 /macos/**/Package.resolved
 /macos/build/
 /env.json
 /core_sha256.json
-/plugins/rust_api/.claude/
+/plugins/native/.claude/
 /issue-triage/
 devtools_options.yaml
 
@@ -97,12 +98,13 @@ ohos/**/libs/**/*.so
 *.app
 *.hnp
 
-# Go / Rust native build artifacts
+# Rust native build artifacts
 /core/*.so
 /core/*.a
 /core/ohos/*.so
 /core/ohos/*.a
-/plugins/rust_api/rust/target/
+/plugins/native/rust/target/
+/concord/target/
 
 # IDE & OS local configuration
 .arts/

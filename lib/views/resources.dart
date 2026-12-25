@@ -6,7 +6,6 @@ import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/features/features.dart';
 import 'package:fl_clash/models/models.dart';
-import 'package:fl_clash/plugins/app.dart';
 import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/config.dart';
@@ -65,8 +64,10 @@ class _ResourcesViewState extends ConsumerState<ResourcesView> {
       return;
     }
     final resources = _readResources();
+    final systemAction = ref.read(systemActionProvider.notifier);
     final fileInfos = await _loadFileInfos(
       resources,
+      readModifiedTimes: systemAction.getFileModifiedTimes,
     ).catchError((Object _) => const <String, FileInfo?>{});
     if (!mounted) {
       return;
@@ -94,7 +95,7 @@ class _ResourcesViewState extends ConsumerState<ResourcesView> {
     modules: [
       for (final module
           in ref.read(mitmModulesProvider).value ?? <MitmModule>[])
-        if (rsFeature && module.isRemote) module,
+        if (module.isRemote) module,
     ],
   );
 
@@ -195,76 +196,68 @@ class _ResourcesViewState extends ConsumerState<ResourcesView> {
         isLoading: resources == null,
         child: CustomScrollView(
           slivers: [
-            SliverPadding(
-              padding: context.listInsets.page().copyWith(
-                top: context.sectionsTopPadding,
-                bottom: 16 + context.bottomInset,
-              ),
-              sliver: SliverMainAxisGroup(
-                slivers: [
-                  SliverToBoxAdapter(
-                    child: generateSection(
-                      items: [
-                        ListItem.toggle(
-                          title: Text(appLocalizations.autoUpdate),
-                          value: autoUpdate,
-                          onChanged: _updateAutoUpdate,
-                        ),
-                        if (autoUpdate)
-                          ListItem(
-                            title: Text(
-                              appLocalizations.resourceUpdateInterval,
-                            ),
-                            subtitle: Text(
-                              '$updateInterval ${appLocalizations.hours}',
-                            ),
-                            onTap: _updateInterval,
+            SliverSections(
+              bottom: 16,
+              slivers: [
+                SliverToBoxAdapter(
+                  child: generateSection(
+                    items: [
+                      ListItem.toggle(
+                        title: Text(appLocalizations.autoUpdate),
+                        value: autoUpdate,
+                        onChanged: _updateAutoUpdate,
+                      ),
+                      if (autoUpdate)
+                        ListItem(
+                          title: Text(appLocalizations.resourceUpdateInterval),
+                          subtitle: Text(
+                            '$updateInterval ${appLocalizations.hours}',
                           ),
-                      ],
-                    ),
+                          onTap: _updateInterval,
+                        ),
+                    ],
                   ),
-                  SliverToBoxAdapter(
-                    child: generateSection(
-                      title: appLocalizations.geoResources,
-                      items: [
-                        for (final geoResource in GeoResource.values)
-                          _GeoResourceItem(geoResource, preloaded: _fileInfos),
-                      ],
-                    ),
+                ),
+                SliverToBoxAdapter(
+                  child: generateSection(
+                    title: appLocalizations.geoResources,
+                    items: [
+                      for (final geoResource in GeoResource.values)
+                        _GeoResourceItem(geoResource, preloaded: _fileInfos),
+                    ],
                   ),
-                  generateSliverSection(
-                    title: appLocalizations.iconSets,
-                    items: iconSets,
-                    itemBuilder: (iconSet) =>
-                        _IconSetItem(iconSet, key: ValueKey(iconSet.id)),
+                ),
+                generateSliverSection(
+                  title: appLocalizations.iconSets,
+                  items: iconSets,
+                  itemBuilder: (iconSet) =>
+                      _IconSetItem(iconSet, key: ValueKey(iconSet.id)),
+                ),
+                generateSliverSection(
+                  title: appLocalizations.ruleProviders,
+                  items: ruleProviders,
+                  itemBuilder: (provider) => _RuleProviderItem(
+                    provider,
+                    preloaded: _fileInfos,
+                    key: ValueKey(provider.id),
                   ),
-                  generateSliverSection(
-                    title: appLocalizations.ruleProviders,
-                    items: ruleProviders,
-                    itemBuilder: (provider) => _RuleProviderItem(
-                      provider,
-                      preloaded: _fileInfos,
-                      key: ValueKey(provider.id),
-                    ),
+                ),
+                generateSliverSection(
+                  title: appLocalizations.script,
+                  items: scripts,
+                  itemBuilder: (script) => _ScriptItem(
+                    script,
+                    preloaded: _fileInfos,
+                    key: ValueKey(script.id),
                   ),
-                  generateSliverSection(
-                    title: appLocalizations.script,
-                    items: scripts,
-                    itemBuilder: (script) => _ScriptItem(
-                      script,
-                      preloaded: _fileInfos,
-                      key: ValueKey(script.id),
-                    ),
-                  ),
-                  if (rsFeature)
-                    generateSliverSection(
-                      title: appLocalizations.mitmModules,
-                      items: modules,
-                      itemBuilder: (module) =>
-                          _ModuleItem(module, key: ValueKey(module.id)),
-                    ),
-                ],
-              ),
+                ),
+                generateSliverSection(
+                  title: appLocalizations.mitmModules,
+                  items: modules,
+                  itemBuilder: (module) =>
+                      _ModuleItem(module, key: ValueKey(module.id)),
+                ),
+              ],
             ),
           ],
         ),
@@ -442,7 +435,6 @@ class _FileInfoBuilderState extends ConsumerState<_FileInfoBuilder> {
 String _geoFileName(GeoResource type) => switch (type) {
   GeoResource.MMDB => MMDB,
   GeoResource.ASN => ASN,
-  GeoResource.GEOIP => GEOIP,
   GeoResource.GEOSITE => GEOSITE,
 };
 
@@ -462,8 +454,9 @@ typedef _FileInfoQuery = ({
 /// Rule set file names are md5 hashes, so paths are built off the UI isolate
 /// along with one stat per file.
 Future<Map<String, FileInfo?>> _loadFileInfos(
-  _RemoteResources resources,
-) async {
+  _RemoteResources resources, {
+  Future<Map<String, DateTime>> Function(Iterable<String>)? readModifiedTimes,
+}) async {
   final query = (
     homeDir: await appPath.homeDirPath,
     providersDir: await appPath.ruleProviderCacheDirPath,
@@ -473,13 +466,13 @@ Future<Map<String, FileInfo?>> _loadFileInfos(
   );
   final entries = await _readFileInfosInIsolate(query);
   final fileInfos = [for (final entry in entries) entry.info];
-  if (system.isOhos && app != null) {
+  if (system.isOhos && readModifiedTimes != null) {
     final missingPaths = [
       for (final entry in entries)
         if (entry.info != null && entry.info!.lastModified == null) entry.path,
     ];
     if (missingPaths.isNotEmpty) {
-      final modifiedTimes = await app!.getFileModifiedTimes(missingPaths);
+      final modifiedTimes = await readModifiedTimes(missingPaths);
       for (var i = 0; i < entries.length; i++) {
         final info = fileInfos[i];
         if (info != null && info.lastModified == null) {
@@ -653,7 +646,7 @@ class _ScriptItem extends ConsumerWidget {
         lastUpdateTime: script.lastUpdateTime,
         isUpdating: isUpdating,
         onSync: () =>
-            ref.read(resourcesActionProvider.notifier).updateScript(script),
+            ref.read(scriptsActionProvider.notifier).updateScript(script),
       ),
     );
   }
@@ -676,7 +669,9 @@ class _ModuleItem extends ConsumerWidget {
         final updated = await ref
             .read(mitmModulesActionProvider.notifier)
             .updateModule(module);
-        await offerMitmModule(ref, updated);
+        if (context.mounted) {
+          await offerMitmModule(ref, updated);
+        }
       },
     );
   }
@@ -702,6 +697,7 @@ class UpdateGeoUrlFormDialog extends StatelessWidget {
       title: title,
       value: url,
       resetValue: defaultValue,
+      keyboardType: TextInputType.url,
       inputFormatters: TextInputLimits.limit(TextInputLimits.url),
       validator: (value) {
         if (value == null || value.isEmpty) {

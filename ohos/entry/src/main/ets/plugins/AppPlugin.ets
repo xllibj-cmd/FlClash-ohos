@@ -6,12 +6,13 @@ import {
   MethodChannel,
   MethodResult,
 } from '@ohos/flutter_ohos'
-import { deviceInfo } from '@kit.BasicServicesKit'
+import { BusinessError, deviceInfo } from '@kit.BasicServicesKit'
 import { bundleManager } from '@kit.AbilityKit'
 import { DrawableDescriptor } from '@kit.ArkUI'
 import { fileIo as fs } from '@kit.CoreFileKit'
 import { image } from '@kit.ImageKit'
 import { connection } from '@kit.NetworkKit'
+import certificateManager from '@ohos.security.certManager'
 import { publishEvent } from '../utils/Event'
 import { openFormManager } from '../utils/Form'
 import { globalState } from '../GlobalState'
@@ -199,6 +200,50 @@ export default class AppPlugin implements FlutterPlugin, MethodCallHandler {
     result.success(modified)
   }
 
+  private async userCaEnabled(sha256: string): Promise<boolean | null> {
+    if (!/^[0-9A-F]{64}$/.test(sha256)) {
+      throw new Error('Invalid CA fingerprint')
+    }
+    let list: certificateManager.CMResult | undefined
+    try {
+      list = await certificateManager.getAllUserTrustedCertificates()
+    } catch (err) {
+      const error = err as BusinessError
+      if (error.code === 17500002) {
+        return null
+      }
+      const message = error.message ?? `${err}`
+      throw new Error(`${error.code}: ${message}`)
+    }
+    if (!list || !list.certList || list.certList.length === 0) {
+      return null
+    }
+    for (const entry of list.certList) {
+      if (!entry.uri) {
+        continue
+      }
+      let details: certificateManager.CMResult | undefined
+      try {
+        details = await certificateManager.getUserTrustedCertificate(entry.uri)
+      } catch (err) {
+        const error = err as BusinessError
+        if (error.code === 17500002) {
+          continue
+        }
+        const message = error.message ?? `${err}`
+        throw new Error(`${error.code}: ${message}`)
+      }
+      const info = details ? details.certInfo : undefined
+      if (!info || !info.fingerprintSha256) {
+        continue
+      }
+      if (info.fingerprintSha256.replace(/[:\s]/g, '').toUpperCase() === sha256) {
+        return info.state ?? entry.state
+      }
+    }
+    return null
+  }
+
   onMethodCall(call: MethodCall, result: MethodResult): void {
     switch (call.method) {
       case 'getDeviceInfo': {
@@ -210,6 +255,25 @@ export default class AppPlugin implements FlutterPlugin, MethodCallHandler {
         result.success(info)
         break
       }
+      case 'getDeviceNames': {
+        const names: string[] = []
+        if (deviceInfo.marketName && deviceInfo.marketName.length > 0) {
+          names.push(deviceInfo.marketName)
+        }
+        if (deviceInfo.productModel && deviceInfo.productModel.length > 0 && !names.includes(deviceInfo.productModel)) {
+          names.push(deviceInfo.productModel)
+        }
+        result.success(names)
+        break
+      }
+      case 'getPackageLabel': {
+        result.success('')
+        break
+      }
+      case 'isBootRestoreEnabled':
+      case 'setBootRestore':
+        result.success(false)
+        break
       case 'watchNetwork': {
         const watch = call.args === true
         if (watch) {
@@ -264,12 +328,12 @@ export default class AppPlugin implements FlutterPlugin, MethodCallHandler {
       case 'hasRootAccess':
         result.success(false)
         break
-      case 'locateCaCertificate': {
-        const found = new Map<string, boolean>()
-        found.set('user', false)
-        found.set('system', false)
-        found.set('root', false)
-        result.success(found)
+      case 'ohosUserCaEnabled': {
+        this.userCaEnabled(call.args as string).then((enabled: boolean | null) => {
+          result.success(enabled)
+        }).catch((err: Error) => {
+          result.error('CA_QUERY_FAILED', err.message ?? `${err}`, '')
+        })
         break
       }
       case 'getLastExitInfo':

@@ -11,6 +11,17 @@ final _circularApi = RegExp(
 
 final _radiusCall = RegExp(r'\b(BoxDecoration|InkWell|InkResponse)\(');
 
+const _ohosFallbacks = <String, String>{
+  'plugins/prism_ui/lib/form_sheet.dart': 'RoundedRectangleBorder',
+  'plugins/prism_ui/lib/paged_sheet.dart': 'RoundedRectangleBorder',
+  'plugins/prism_ui/lib/scaffold.dart': 'ClipRRect',
+};
+
+bool _isOhosFallback(String path, String match, List<String> lines, int line) {
+  if (_ohosFallbacks[path.replaceAll('\\', '/')] != match) return false;
+  return line >= 2 && lines[line - 2].contains('TargetPlatform.ohos');
+}
+
 bool _hasTopLevelBorderRadius(String source, int open) {
   var depth = 0;
   for (var i = open; i < source.length; i++) {
@@ -37,37 +48,43 @@ int _lineOf(String source, int offset) =>
     '\n'.allMatches(source.substring(0, offset)).length + 1;
 
 void main() {
-  test('lib rounds corners with superellipses, not circular arcs', () {
-    final offenders = <String>[];
+  test(
+    'lib and prism_ui round corners with superellipses, not circular arcs',
+    () {
+      final offenders = <String>[];
 
-    for (final entity in sourceEntities()) {
-      if (entity is! File ||
-          !entity.path.endsWith('.dart') ||
-          entity.path.contains('/generated/')) {
-        continue;
-      }
-      final source = entity.readAsStringSync();
-      final reported = <int>{};
-      for (final match in _circularApi.allMatches(source)) {
-        if (!reported.add(_lineOf(source, match.start))) {
+      for (final entity in sourceEntities(uiSourceRoots)) {
+        if (entity is! File ||
+            !entity.path.endsWith('.dart') ||
+            entity.path.contains('/generated/')) {
           continue;
         }
-        offenders.add(
-          '${entity.path}:${_lineOf(source, match.start)} — ${match[0]} '
-          'draws circular corners; use the superellipse API or AppShape.',
-        );
-      }
-      for (final match in _radiusCall.allMatches(source)) {
-        if (_hasTopLevelBorderRadius(source, match.end - 1)) {
+        final source = entity.readAsStringSync();
+        final lines = source.split('\n');
+        final reported = <int>{};
+        for (final match in _circularApi.allMatches(source)) {
+          final line = _lineOf(source, match.start);
+          if (_isOhosFallback(entity.path, match[0]!, lines, line)) continue;
+          if (!reported.add(line)) {
+            continue;
+          }
           offenders.add(
-            '${entity.path}:${_lineOf(source, match.start)} — ${match[1]} '
-            'with borderRadius rounds with circular arcs; use a '
-            'ShapeDecoration or customBorder with an AppShape.',
+            '${entity.path}:$line — ${match[0]} '
+            'draws circular corners; use the superellipse API or AppShape.',
           );
         }
+        for (final match in _radiusCall.allMatches(source)) {
+          if (_hasTopLevelBorderRadius(source, match.end - 1)) {
+            offenders.add(
+              '${entity.path}:${_lineOf(source, match.start)} — ${match[1]} '
+              'with borderRadius rounds with circular arcs; use a '
+              'ShapeDecoration or customBorder with an AppShape.',
+            );
+          }
+        }
       }
-    }
 
-    expect(offenders, isEmpty, reason: offenders.join('\n'));
-  });
+      expect(offenders, isEmpty, reason: offenders.join('\n'));
+    },
+  );
 }

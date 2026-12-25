@@ -19,7 +19,6 @@ import 'package:flutter_test/flutter_test.dart';
 import '../helpers/glyph_finders.dart';
 import '../helpers/test_app.dart';
 import '../helpers/test_profiles.dart';
-import 'package:prism_ui/prism_ui.dart';
 
 Package _package(
   String name, {
@@ -49,6 +48,7 @@ class _TestSystemAction extends SystemAction {
   bool grantOnRequest = true;
   int requestCount = 0;
   int loadCount = 0;
+  int openAppSettingsCount = 0;
   List<Package> grantedPackages = const [];
   Error? chinaPackagesError;
   List<String> chinaPackages = const [];
@@ -146,6 +146,12 @@ class _TestSystemAction extends SystemAction {
     requestCount++;
     installedAppsPermissionGranted = grantOnRequest;
     return grantOnRequest;
+  }
+
+  @override
+  Future<bool?> openAppSettings() async {
+    openAppSettingsCount++;
+    return true;
   }
 }
 
@@ -453,9 +459,7 @@ void main() {
       await teardownView(tester);
     });
 
-    testWidgets('select all stands beside search, then folds for save', (
-      tester,
-    ) async {
+    testWidgets('a wide bar keeps deselect all beside save', (tester) async {
       seedAccessControl(const AccessControlProps(enable: true));
       await pumpAccessView(tester);
 
@@ -477,9 +481,8 @@ void main() {
       );
 
       expect(find.byTooltip('Save'), findsOneWidget);
-      expect(find.byTooltip('Deselect all'), findsNothing);
-      await openBarMenu(tester);
-      await tester.tap(find.text('Deselect all'));
+      expect(find.byTooltip('Deselect all'), findsOneWidget);
+      await tester.tap(find.byTooltip('Deselect all'));
       await tester.pumpAndSettle();
       expect(container.read(accessControlStateProvider).currentList, isEmpty);
 
@@ -706,8 +709,10 @@ void main() {
 
       expect(find.widgetWithText(TextButton, 'Settings'), findsOneWidget);
 
-      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.tap(find.widgetWithText(TextButton, 'Settings'));
       await tester.pumpAndSettle();
+
+      expect(systemAction.openAppSettingsCount, 1);
 
       await teardownView(tester);
     });
@@ -877,6 +882,83 @@ void main() {
     });
   });
 
+  for (final sort in [AccessSortType.none, AccessSortType.name]) {
+    testWidgets(
+      'a package inserted or removed at the top keeps the other rows ($sort)',
+      (tester) async {
+        final packages = [
+          for (var i = 100; i < 160; i++)
+            _package('com.example.p$i', label: 'App $i'),
+        ];
+        final pinned = packages.last;
+        seedAccessControl(
+          AccessControlProps(
+            enable: true,
+            sort: sort,
+            rejectList: [pinned.packageName],
+          ),
+        );
+        final source = container.read(packagesProvider.notifier);
+        source.value = packages;
+        await pumpAccessView(tester);
+        await tester.pumpAndSettle();
+
+        Map<String, Element> rows() => {
+          for (final element
+              in find.byType(PackageListItem, skipOffstage: false).evaluate())
+            (element.widget as PackageListItem).package.packageName: element,
+        };
+        final initial = rows();
+        expect(initial.length, greaterThan(5));
+        expect(initial.keys.first, pinned.packageName);
+        expect((initial.values.first.widget as PackageListItem).value, isTrue);
+        final added = _package('com.example.new', label: 'App 000');
+        source.value = sort == AccessSortType.name
+            ? [...packages, added]
+            : [added, ...packages];
+        await tester.pumpAndSettle();
+        final inserted = rows();
+        expect(inserted.keys.take(2), [pinned.packageName, added.packageName]);
+        expect(
+          inserted.values.toSet().difference(initial.values.toSet()).length,
+          1,
+        );
+        for (final name in inserted.keys.where(initial.containsKey)) {
+          expect(inserted[name], same(initial[name]));
+        }
+
+        source.value = packages;
+        await tester.pumpAndSettle();
+        final removed = rows();
+        expect(find.text(added.packageName), findsNothing);
+        expect(removed.keys, initial.keys);
+        expect(
+          removed.values.toSet().difference(inserted.values.toSet()).length,
+          1,
+        );
+        for (final name in removed.keys.where(inserted.containsKey)) {
+          expect(removed[name], same(inserted[name]));
+        }
+
+        final first = packages.first;
+        source.value = [
+          first.copyWith(label: 'App 100 changed'),
+          ...packages.skip(1),
+        ];
+        await tester.pumpAndSettle();
+        expect(find.text('App 100 changed'), findsOneWidget);
+        expect(rows()[first.packageName], same(removed[first.packageName]));
+        await tester.tap(find.text('App 100 changed'));
+        await tester.pump();
+        expect(
+          container.read(accessControlStateProvider).rejectList,
+          containsAll([pinned.packageName, first.packageName]),
+        );
+        await teardownView(tester);
+      },
+    );
+  }
+
   testWidgets('toggling an app rebuilds its row, not the page', (tester) async {
     seedAccessControl(
       const AccessControlProps(enable: true, isFilterSystemApp: false),
@@ -984,7 +1066,7 @@ void main() {
         final fields = find.byType(TextFormField);
         await tester.enterText(fields.first, 'com.example.manual');
         await tester.enterText(fields.last, 'Manual');
-        await tester.tap(find.byTooltip(l10n.confirm));
+        await tester.tap(find.widgetWithText(TextButton, l10n.confirm));
         await tester.pumpAndSettle();
 
         await tester.tap(find.byType(Checkbox).first);
