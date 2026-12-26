@@ -4,7 +4,7 @@ import 'package:fl_clash/common/constant.dart';
 import 'package:fl_clash/common/print.dart';
 import 'package:fl_clash/common/system_dns.dart';
 import 'package:fl_clash/enum/enum.dart';
-import 'package:fl_clash/plugins/app.dart';
+
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
@@ -165,10 +165,7 @@ class System {
   }
 
   Future<void> exit() async {
-    if (system.isOhosDesktop) {
-      await app?.exitApp();
-      return;
-    }
+
     if (system.isAndroid || system.isOhos) {
       await SystemNavigator.pop();
     }

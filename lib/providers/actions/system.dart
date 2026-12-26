@@ -224,6 +224,10 @@ class SystemAction extends _$SystemAction {
 
   @protected
   Future<void> exitApplication() async {
+    if (system.isOhosDesktop) {
+      await app?.exitApp();
+      return;
+    }
     await system.exit();
     windowPort?.forceExit();
   }
